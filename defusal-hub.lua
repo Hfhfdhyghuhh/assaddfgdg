@@ -1063,6 +1063,25 @@ local GAME_URLS = {
 	BloxStrike = "",
 }
 
+local GAME_PLACES = {
+	Defusal = { 79393329652220 },
+	BloxStrike = { 114234929420007 },
+}
+
+local function isCorrectPlace(name)
+	local places = GAME_PLACES[name]
+	if not places then
+		return true
+	end
+	local currentPlace = game and game.PlaceId
+	for _, id in ipairs(places) do
+		if currentPlace == id then
+			return true
+		end
+	end
+	return false
+end
+
 if type(getgenv) == "function" then
 	local env = getgenv()
 	if type(env.LITHIUMUS_GAME_URLS) == "table" then
@@ -1166,6 +1185,12 @@ return function(ctx)
 	local flyConn = nil
 	local skinTimer = 0
 	local aimApplied = false
+	local weaponOriginal = {}
+	local weaponModTimer = 0
+	local WEAPON_ZERO_ATTRS = {
+		"RecoilX", "RecoilY", "Spread", "JumpSpread", "LadderSpread",
+		"LandSpread", "MoveSpread", "CrouchSpread", "FireSpread",
+	}
 
 	local function reg(control)
 		table.insert(controls, control)
@@ -1417,6 +1442,9 @@ return function(ctx)
 			if data.tracer then
 				data.tracer:Destroy()
 			end
+			if data.box then
+				data.box:Destroy()
+			end
 			espTracked[plr] = nil
 		end
 	end
@@ -1495,6 +1523,20 @@ return function(ctx)
 		tracer.Visible = false
 		tracer.ZIndex = 4
 
+		local box = Instance.new("Frame")
+		box.Name = "DefusalBox"
+		box.Parent = screenGui
+		box.BackgroundTransparency = 1
+		box.BorderSizePixel = 0
+		box.Visible = false
+		box.ZIndex = 5
+
+		local boxStroke = Instance.new("UIStroke")
+		boxStroke.Color = cfg.esp.color
+		boxStroke.Thickness = 1.6
+		boxStroke.Transparency = 0
+		boxStroke.Parent = box
+
 		espTracked[plr] = {
 			char = char,
 			hum = hum,
@@ -1505,6 +1547,8 @@ return function(ctx)
 			barBg = barBg,
 			barFill = barFill,
 			tracer = tracer,
+			box = box,
+			boxStroke = boxStroke,
 		}
 	end
 
@@ -1578,12 +1622,118 @@ return function(ctx)
 							else
 								data.tracer.Visible = false
 							end
+							local headSize = data.head.Size
+							local headHalf = (typeof(headSize) == "Vector3" and headSize.Y or 1.2) * 0.5 + 0.5
+							local topPos = data.head.Position + Vector3.new(0, headHalf, 0)
+							local bottomPos = data.head.Position - Vector3.new(0, 2.3, 0)
+							local okBox, modelCF, modelSize = pcall(function()
+								local cf, size = data.char:GetBoundingBox()
+								return cf, size
+							end)
+							if okBox and modelCF and modelSize then
+								topPos = modelCF.Position + Vector3.new(0, modelSize.Y / 2, 0)
+								bottomPos = modelCF.Position - Vector3.new(0, modelSize.Y / 2, 0)
+							end
+							local topScreen, topOn = camera:WorldToViewportPoint(topPos)
+							local botScreen, botOn = camera:WorldToViewportPoint(bottomPos)
+							if topOn and botOn and topScreen.Z > 0 and botScreen.Z > 0 then
+								local boxHeight = math.abs(botScreen.Y - topScreen.Y)
+								if boxHeight > 4 then
+									local boxWidth = math.max(boxHeight * 0.5, 6)
+									local centerX = (topScreen.X + botScreen.X) / 2
+									local topY = math.min(topScreen.Y, botScreen.Y)
+									data.box.Visible = true
+									data.box.Position = UDim2.fromOffset(centerX - boxWidth / 2, topY)
+									data.box.Size = UDim2.fromOffset(boxWidth, boxHeight)
+									data.boxStroke.Color = cfg.esp.color
+								else
+									data.box.Visible = false
+								end
+							else
+								data.box.Visible = false
+							end
 						else
 							data.tracer.Visible = false
+							data.box.Visible = false
 						end
 					end
 				else
 					destroyESP(plr)
+				end
+			end
+		end
+	end
+
+	local function getWeaponsFolder()
+		local okRs, rs = pcall(function()
+			if type(game.FindFirstChild) == "function" then
+				return game:FindFirstChild("ReplicatedStorage")
+			end
+			return game:GetService("ReplicatedStorage")
+		end)
+		if not okRs or not rs then
+			return nil
+		end
+		local okFolder, folder = pcall(function()
+			return rs:FindFirstChild("Weapons")
+		end)
+		if not okFolder then
+			return nil
+		end
+		return folder
+	end
+
+	local function restoreWeaponMods()
+		for obj, attrs in pairs(weaponOriginal) do
+			if obj.Parent then
+				for attr, value in pairs(attrs) do
+					pcall(function()
+						obj:SetAttribute(attr, value)
+					end)
+				end
+			end
+		end
+		table.clear(weaponOriginal)
+	end
+
+	local function applyWeaponMods()
+		local folder = getWeaponsFolder()
+		local noRecoil = cfg.aim.noRecoil
+		local noSpread = cfg.aim.noSpread or silentTarget ~= nil
+		if not folder or (not noRecoil and not noSpread) then
+			if next(weaponOriginal) ~= nil then
+				restoreWeaponMods()
+			end
+			return
+		end
+		for _, weapon in ipairs(folder:GetChildren()) do
+			for _, attr in ipairs(WEAPON_ZERO_ATTRS) do
+				local okGet, value = pcall(function()
+					return weapon:GetAttribute(attr)
+				end)
+				if okGet and type(value) == "number" then
+					local isRecoil = attr == "RecoilX" or attr == "RecoilY"
+					local shouldZero = (isRecoil and noRecoil) or ((not isRecoil) and noSpread)
+					local store = weaponOriginal[weapon]
+					if shouldZero then
+						if not store then
+							store = {}
+							weaponOriginal[weapon] = store
+						end
+						if store[attr] == nil then
+							store[attr] = value
+						end
+						if value ~= 0 then
+							pcall(function()
+								weapon:SetAttribute(attr, 0)
+							end)
+						end
+					elseif store and store[attr] ~= nil then
+						pcall(function()
+							weapon:SetAttribute(attr, store[attr])
+						end)
+						store[attr] = nil
+					end
 				end
 			end
 		end
@@ -1707,6 +1857,17 @@ return function(ctx)
 					elseif key == "UnitRay" then
 						local origin = workspace.CurrentCamera.CFrame.Position
 						return Ray.new(origin, (silentTarget.Position - origin).Unit)
+					elseif key == "X" or key == "Y" then
+						local camera = workspace.CurrentCamera
+						if camera then
+							local screenPos, onScreen = camera:WorldToViewportPoint(silentTarget.Position)
+							if onScreen and screenPos.Z > 0 then
+								if key == "X" then
+									return screenPos.X
+								end
+								return screenPos.Y
+							end
+						end
 					end
 				end
 				return oldIndex(self, key)
@@ -2547,6 +2708,11 @@ return function(ctx)
 		else
 			silentTarget = nil
 		end
+		weaponModTimer += dt
+		if weaponModTimer >= 0.2 then
+			weaponModTimer = 0
+			applyWeaponMods()
+		end
 		if cfg.esp.enabled then
 			updateESP()
 		end
@@ -2603,6 +2769,7 @@ return function(ctx)
 		stopFly()
 		clearESP()
 		restoreAllSkins()
+		restoreWeaponMods()
 		if recoilGuard then
 			recoilGuard.Destroy()
 		end
@@ -2691,6 +2858,12 @@ return function(ctx)
 	local skinTimer = 0
 	local aimApplied = false
 	local triggerCooldown = 0
+	local gameHookList = {}
+	local gameCastFn = nil
+	local gamePerfFn = nil
+	local callCast = nil
+	local callPerf = nil
+	local gameFnScanTimer = 0
 
 	local VIM = nil
 	pcall(function()
@@ -2869,6 +3042,9 @@ return function(ctx)
 			if data.tracer then
 				data.tracer:Destroy()
 			end
+			if data.box then
+				data.box:Destroy()
+			end
 			espTracked[plr] = nil
 		end
 	end
@@ -2947,6 +3123,20 @@ return function(ctx)
 		tracer.Visible = false
 		tracer.ZIndex = 4
 
+		local box = Instance.new("Frame")
+		box.Name = "BSBox"
+		box.Parent = screenGui
+		box.BackgroundTransparency = 1
+		box.BorderSizePixel = 0
+		box.Visible = false
+		box.ZIndex = 5
+
+		local boxStroke = Instance.new("UIStroke")
+		boxStroke.Color = cfg.esp.color
+		boxStroke.Thickness = 1.6
+		boxStroke.Transparency = 0
+		boxStroke.Parent = box
+
 		espTracked[plr] = {
 			char = char,
 			hum = hum,
@@ -2957,6 +3147,8 @@ return function(ctx)
 			barBg = barBg,
 			barFill = barFill,
 			tracer = tracer,
+			box = box,
+			boxStroke = boxStroke,
 		}
 	end
 
@@ -3030,8 +3222,39 @@ return function(ctx)
 							else
 								data.tracer.Visible = false
 							end
+							local headSize = data.head.Size
+							local headHalf = (typeof(headSize) == "Vector3" and headSize.Y or 1.2) * 0.5 + 0.5
+							local topPos = data.head.Position + Vector3.new(0, headHalf, 0)
+							local bottomPos = data.head.Position - Vector3.new(0, 2.3, 0)
+							local okBox, modelCF, modelSize = pcall(function()
+								local cf, size = data.char:GetBoundingBox()
+								return cf, size
+							end)
+							if okBox and modelCF and modelSize then
+								topPos = modelCF.Position + Vector3.new(0, modelSize.Y / 2, 0)
+								bottomPos = modelCF.Position - Vector3.new(0, modelSize.Y / 2, 0)
+							end
+							local topScreen, topOn = camera:WorldToViewportPoint(topPos)
+							local botScreen, botOn = camera:WorldToViewportPoint(bottomPos)
+							if topOn and botOn and topScreen.Z > 0 and botScreen.Z > 0 then
+								local boxHeight = math.abs(botScreen.Y - topScreen.Y)
+								if boxHeight > 4 then
+									local boxWidth = math.max(boxHeight * 0.5, 6)
+									local centerX = (topScreen.X + botScreen.X) / 2
+									local topY = math.min(topScreen.Y, botScreen.Y)
+									data.box.Visible = true
+									data.box.Position = UDim2.fromOffset(centerX - boxWidth / 2, topY)
+									data.box.Size = UDim2.fromOffset(boxWidth, boxHeight)
+									data.boxStroke.Color = cfg.esp.color
+								else
+									data.box.Visible = false
+								end
+							else
+								data.box.Visible = false
+							end
 						else
 							data.tracer.Visible = false
+							data.box.Visible = false
 						end
 					end
 				else
@@ -3159,6 +3382,17 @@ return function(ctx)
 					elseif key == "UnitRay" then
 						local origin = workspace.CurrentCamera.CFrame.Position
 						return Ray.new(origin, (silentTarget.Position - origin).Unit)
+					elseif key == "X" or key == "Y" then
+						local camera = workspace.CurrentCamera
+						if camera then
+							local screenPos, onScreen = camera:WorldToViewportPoint(silentTarget.Position)
+							if onScreen and screenPos.Z > 0 then
+								if key == "X" then
+									return screenPos.X
+								end
+								return screenPos.Y
+							end
+						end
 					end
 				end
 				return oldIndex(self, key)
@@ -3241,6 +3475,140 @@ return function(ctx)
 	end
 
 	installHooks()
+
+	local function isExemptCaller()
+		return type(checkcaller) == "function" and checkcaller()
+	end
+
+	local function redirectShotDir(origin, dir)
+		if typeof(dir) ~= "Vector3" or dir.Magnitude <= 0 then
+			return dir
+		end
+		if silentTarget and silentTarget.Parent then
+			local d = silentTarget.Position - origin
+			if d.Magnitude > 0 then
+				return d.Unit * dir.Magnitude
+			end
+		end
+		if cfg.aim.noSpread then
+			local camera = workspace.CurrentCamera
+			if camera then
+				local look = camera.CFrame.LookVector
+				if dir.Unit:Dot(look) > 0.85 then
+					return look * dir.Magnitude
+				end
+			end
+		end
+		return dir
+	end
+
+	local function onCastThroughDistance(...)
+		local args = table.pack(...)
+		if not isExemptCaller() then
+			local a1, a2, a3 = args[1], args[2], args[3]
+			if typeof(a1) == "Vector3" and typeof(a2) == "Vector3" then
+				args[2] = redirectShotDir(a1, a2)
+			elseif typeof(a2) == "Vector3" and typeof(a3) == "Vector3" then
+				args[3] = redirectShotDir(a2, a3)
+			end
+		end
+		if callCast then
+			return callCast(table.unpack(args, 1, args.n))
+		end
+		return nil
+	end
+
+	local function onPerformRaycast(...)
+		local args = table.pack(...)
+		if not isExemptCaller() then
+			local idx = nil
+			if type(args[2]) == "number" then
+				idx = 2
+			elseif type(args[3]) == "number" then
+				idx = 3
+			end
+			if idx and (silentTarget ~= nil or cfg.aim.noSpread) then
+				args[idx] = 0
+			end
+		end
+		if callPerf then
+			return callPerf(table.unpack(args, 1, args.n))
+		end
+		return nil
+	end
+
+	local function installGameHooks()
+		if type(hookfunction) ~= "function" or type(newcclosure) ~= "function" or type(getgc) ~= "function" then
+			return
+		end
+		if not gameCastFn or not gamePerfFn then
+			local okGc, objects = pcall(getgc, true)
+			if not okGc or type(objects) ~= "table" then
+				return
+			end
+			for i = 1, #objects do
+				local obj = objects[i]
+				local t = type(obj)
+				if t == "table" then
+					if not gameCastFn then
+						local c = rawget(obj, "castThroughDistance")
+						if type(c) == "function" then
+							gameCastFn = c
+						end
+					end
+					if not gamePerfFn then
+						local p = rawget(obj, "_performRaycast")
+						if type(p) == "function" then
+							gamePerfFn = p
+						end
+					end
+				elseif t == "function" and (not gameCastFn or not gamePerfFn) and type(debug) == "table" and type(debug.getinfo) == "function" then
+					local okInfo, info = pcall(debug.getinfo, obj, "n")
+					if okInfo and info and info.name then
+						if info.name == "castThroughDistance" and not gameCastFn then
+							gameCastFn = obj
+						elseif info.name == "_performRaycast" and not gamePerfFn then
+							gamePerfFn = obj
+						end
+					end
+				end
+				if gameCastFn and gamePerfFn then
+					break
+				end
+			end
+		end
+		if gameCastFn and not callCast then
+			local ok, replaced = pcall(hookfunction, gameCastFn, newcclosure(onCastThroughDistance))
+			if ok and type(replaced) == "function" then
+				callCast = replaced
+				table.insert(gameHookList, { orig = gameCastFn, hook = replaced })
+			else
+				gameCastFn = nil
+			end
+		end
+		if gamePerfFn and not callPerf then
+			local ok, replaced = pcall(hookfunction, gamePerfFn, newcclosure(onPerformRaycast))
+			if ok and type(replaced) == "function" then
+				callPerf = replaced
+				table.insert(gameHookList, { orig = gamePerfFn, hook = replaced })
+			else
+				gamePerfFn = nil
+			end
+		end
+	end
+
+	local function uninstallGameHooks()
+		for _, item in ipairs(gameHookList) do
+			pcall(function()
+				hookfunction(item.hook, item.orig)
+			end)
+		end
+		table.clear(gameHookList)
+		gameCastFn = nil
+		gamePerfFn = nil
+	end
+
+	installGameHooks()
 
 	local settingsRoot = Instance.new("Frame")
 	settingsRoot.Name = "BlockStrikeSettings"
@@ -4027,6 +4395,13 @@ return function(ctx)
 		else
 			silentTarget = nil
 		end
+		gameFnScanTimer += dt
+		if gameFnScanTimer >= 2 then
+			gameFnScanTimer = 0
+			if not callCast or not callPerf then
+				installGameHooks()
+			end
+		end
 		if cfg.esp.enabled then
 			updateESP()
 		end
@@ -4075,6 +4450,7 @@ return function(ctx)
 		end
 		silentTarget = nil
 		uninstallHooks()
+		uninstallGameHooks()
 		touchAimActive = false
 		aimInput = nil
 		aimCircle:Destroy()
@@ -4202,13 +4578,13 @@ end
 local modeIntro = {
 	Defusal = {
 		title = "Defusal",
-		desc = "Aim, Silent Aim, ESP, скинченджер и конфиги для игры Defusal. Нажмите «Запустить» слева.",
-		features = "• Aim — wall check, хитбоксы, FOV-кружок\n• Silent Aim — хук Mouse.Hit / Raycast\n• ESP — tracers, chams, превью персонажа\n• Скины оружия и персонажа\n• Конфиги: сохранить / загрузить",
+		desc = "Aim, Silent Aim, ESP, скинченджер и конфиги для игры Defusal. Нажмите «Запустить» слева — хаб сам проверит, что вы в Defusal.",
+		features = "• Aim — wall check, хитбоксы, FOV-кружок\n• Silent Aim — Mouse.Hit / Mouse.X,Y / Raycast, обнуление разброса и отдачи оружия (атрибуты ReplicatedStorage.Weapons)\n• ESP — 2D-бокс, tracers, chams, превью персонажа\n• Скины оружия и персонажа\n• Конфиги: сохранить / загрузить",
 	},
 	BloxStrike = {
 		title = "BloxStrike",
-		desc = "Aim, Silent Aim, Trigger bot, ESP с превью модели, скинченджер и конфиги для BloxStrike.",
-		features = "• Aim — wall check, хитбоксы, приоритет, FOV-кружок\n• Silent Aim — хук Mouse.Hit / Raycast\n• Trigger bot — авто-выстрел по цели\n• ESP — tracers, chams, модель справа\n• Скины оружия и персонажа\n• Конфиги: сохранить / загрузить",
+		desc = "Aim, Silent Aim, Trigger bot, ESP с превью модели, скинченджер и конфиги для BloxStrike. Нажмите «Запустить» слева — хаб сам проверит, что вы в BloxStrike.",
+		features = "• Aim — wall check, хитбоксы, приоритет, FOV-кружок\n• Silent Aim — хуки castThroughDistance и _performRaycast (обнуление spread), Mouse.Hit / Raycast\n• Trigger bot — авто-выстрел по цели\n• ESP — 2D-бокс, tracers, chams, модель справа\n• Скины оружия и персонажа\n• Конфиги: сохранить / загрузить",
 	},
 }
 
@@ -4281,6 +4657,13 @@ launchButton.MouseButton1Click:Connect(function()
 		end
 		controllers[activeMode] = nil
 		activeMode = nil
+	end
+	if not isCorrectPlace(name) then
+		launchButton.Text = "Запустить"
+		updateIntroForMode(name)
+		showIntro()
+		showLaunchError("Скрипт " .. tostring(name) .. " не запущен: вы не в игре " .. tostring(name) .. " (PlaceId " .. tostring(game and game.PlaceId) .. ").")
+		return
 	end
 	local launched, launchErr = launchGame(name)
 	if not launched then
