@@ -53,29 +53,6 @@ local CHARACTER_SKINS = {
 	{ label = "Тёмный", color = Color3.fromRGB(35, 35, 45), material = Enum.Material.Metal },
 }
 
-local function makeDefaultCfg()
-	return {
-		aim = {
-			enabled = false, key = "MouseButton2", fov = 140, smooth = 8, distance = 400,
-			teamCheck = true, wallCheck = false, part = "Head", priority = "fov", noRecoil = false, noSpread = false,
-			showFov = true, fovColor = Color3.fromRGB(255, 255, 255), fovThickness = 2, fovTransparency = 50,
-		},
-		silent = {
-			enabled = false, key = "MouseButton1", fov = 140, distance = 500,
-			teamCheck = true, wallCheck = true, part = "Head", priority = "fov",
-			showFov = true, fovColor = Color3.fromRGB(255, 150, 60), fovThickness = 2, fovTransparency = 50,
-		},
-		esp = {
-			enabled = false, teamCheck = true, showName = true, showDistance = true, showHealth = true,
-			distance = 1000, color = Color3.fromRGB(255, 80, 80),
-			showTracers = false, tracerColor = Color3.fromRGB(255, 255, 255), tracerThickness = 2,
-			chams = false, chamsColor = Color3.fromRGB(255, 80, 80), chamsOpacity = 75,
-		},
-		player = { speed = 16, jump = 50, infJump = false, fly = false, flySpeed = 80 },
-		skin = { enabled = false, weaponSkin = 1, characterSkin = 1 },
-	}
-end
-
 local function addCorner(inst, radius)
 	local corner = Instance.new("UICorner")
 	corner.CornerRadius = radius
@@ -1020,7 +997,162 @@ introFeatures.TextXAlignment = Enum.TextXAlignment.Left
 introFeatures.TextYAlignment = Enum.TextYAlignment.Top
 introFeatures.ZIndex = 8
 
-local function startDefusal(container)
+local selectedMode = "Defusal"
+local activeMode = nil
+local controllers = {}
+local isOpen = false
+
+local function setOpen(state)
+	isOpen = state
+	if state then
+		main.Visible = true
+		mainScale.Scale = hubScale * 0.94
+		TweenService:Create(mainScale, TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = hubScale }):Play()
+	else
+		TweenService:Create(mainScale, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Scale = hubScale * 0.94 }):Play()
+		task.delay(0.12, function()
+			if not isOpen then
+				main.Visible = false
+				mainScale.Scale = hubScale
+			end
+		end)
+	end
+end
+
+local function showIntro()
+	emptyLabel.Visible = false
+	introFrame.Visible = true
+end
+
+local function hideIntro()
+	emptyLabel.Visible = false
+	introFrame.Visible = false
+end
+
+toggleButton.MouseButton1Click:Connect(function()
+	setOpen(not isOpen)
+end)
+
+closeButton.MouseButton1Click:Connect(function()
+	setOpen(false)
+end)
+
+local launchErrorLabel = Instance.new("TextLabel")
+launchErrorLabel.Name = "LaunchError"
+launchErrorLabel.Parent = content
+launchErrorLabel.Position = UDim2.fromOffset(16, 250)
+launchErrorLabel.Size = UDim2.new(1, -32, 0, 80)
+launchErrorLabel.BackgroundTransparency = 1
+launchErrorLabel.Text = ""
+launchErrorLabel.TextColor3 = COLORS.danger
+launchErrorLabel.TextSize = 13
+launchErrorLabel.Font = Enum.Font.GothamMedium
+launchErrorLabel.TextWrapped = true
+launchErrorLabel.TextXAlignment = Enum.TextXAlignment.Left
+launchErrorLabel.TextYAlignment = Enum.TextYAlignment.Top
+launchErrorLabel.ZIndex = 20
+launchErrorLabel.Visible = false
+
+local GAME_FILES = {
+	Defusal = { "lithiumus-defusal.lua", "defusal.lua", "games/defusal.lua", "lithiumus/games/defusal.lua" },
+	BloxStrike = { "lithiumus-bloxstrike.lua", "bloxstrike.lua", "games/bloxstrike.lua", "lithiumus/games/bloxstrike.lua" },
+}
+
+local GAME_URLS = {
+	Defusal = "",
+	BloxStrike = "",
+}
+
+if type(getgenv) == "function" then
+	local env = getgenv()
+	if type(env.LITHIUMUS_GAME_URLS) == "table" then
+		for k, v in pairs(env.LITHIUMUS_GAME_URLS) do
+			if type(k) == "string" and type(v) == "string" then
+				GAME_URLS[k] = v
+			end
+		end
+	end
+end
+
+local function stripBom(src)
+	if type(src) ~= "string" then
+		return src
+	end
+	if src:sub(1, 3) == "\239\187\191" then
+		return src:sub(4)
+	end
+	return src
+end
+
+local function readGameFile(path)
+	if type(readfile) ~= "function" then
+		return nil
+	end
+	if type(isfile) == "function" then
+		local okFile, exists = pcall(isfile, path)
+		if not okFile or not exists then
+			return nil
+		end
+	end
+	local ok, data = pcall(readfile, path)
+	if ok and type(data) == "string" and #data > 100 then
+		return stripBom(data)
+	end
+	return nil
+end
+
+local EMBEDDED_SOURCES = {
+	Defusal = [====[
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
+local player = Players.LocalPlayer
+local mouse = player:GetMouse()
+
+local function makeDefaultCfg()
+	return {
+		aim = {
+			enabled = false, key = "MouseButton2", fov = 140, smooth = 8, distance = 400,
+			teamCheck = true, wallCheck = false, part = "Head", priority = "fov", noRecoil = false, noSpread = false,
+			showFov = true, fovColor = Color3.fromRGB(255, 255, 255), fovThickness = 2, fovTransparency = 50,
+		},
+		silent = {
+			enabled = false, key = "MouseButton1", fov = 140, distance = 500,
+			teamCheck = true, wallCheck = true, part = "Head", priority = "fov",
+			showFov = true, fovColor = Color3.fromRGB(255, 150, 60), fovThickness = 2, fovTransparency = 50,
+		},
+		esp = {
+			enabled = false, teamCheck = true, showName = true, showDistance = true, showHealth = true,
+			distance = 1000, color = Color3.fromRGB(255, 80, 80),
+			showTracers = false, tracerColor = Color3.fromRGB(255, 255, 255), tracerThickness = 2,
+			chams = false, chamsColor = Color3.fromRGB(255, 80, 80), chamsOpacity = 75,
+		},
+		player = { speed = 16, jump = 50, infJump = false, fly = false, flySpeed = 80 },
+		skin = { enabled = false, weaponSkin = 1, characterSkin = 1 },
+	}
+end
+
+return function(ctx)
+	local container = ctx.container
+	local screenGui = ctx.screenGui
+	local isMobile = ctx.isMobile
+	local COLORS = ctx.colors
+	local COLOR_OPTIONS = ctx.colorOptions
+	local WEAPON_SKINS = ctx.weaponSkins
+	local CHARACTER_SKINS = ctx.characterSkins
+	local createToggle = ctx.ui.createToggle
+	local createSlider = ctx.ui.createSlider
+	local createCycle = ctx.ui.createCycle
+	local createKeybind = ctx.ui.createKeybind
+	local createButton = ctx.ui.createButton
+	local createTextBox = ctx.ui.createTextBox
+	local addCorner = ctx.ui.addCorner
+	local addStroke = ctx.ui.addStroke
+	local addGradient = ctx.ui.addGradient
+	local createRecoilGuard = ctx.ui.createRecoilGuard
+
 	local cfg = makeDefaultCfg()
 	local controller = { active = true }
 	local conns = {}
@@ -2497,8 +2629,35 @@ local function startDefusal(container)
 	applyCharacter()
 	return controller
 end
+]====],
+	BloxStrike = [====[
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
+local player = Players.LocalPlayer
+local mouse = player:GetMouse()
 
-local function startBlockStrike(container)
+return function(ctx)
+	local container = ctx.container
+	local screenGui = ctx.screenGui
+	local isMobile = ctx.isMobile
+	local COLORS = ctx.colors
+	local COLOR_OPTIONS = ctx.colorOptions
+	local WEAPON_SKINS = ctx.weaponSkins
+	local CHARACTER_SKINS = ctx.characterSkins
+	local createToggle = ctx.ui.createToggle
+	local createSlider = ctx.ui.createSlider
+	local createCycle = ctx.ui.createCycle
+	local createKeybind = ctx.ui.createKeybind
+	local createButton = ctx.ui.createButton
+	local createTextBox = ctx.ui.createTextBox
+	local addCorner = ctx.ui.addCorner
+	local addStroke = ctx.ui.addStroke
+	local addGradient = ctx.ui.addGradient
+	local createRecoilGuard = ctx.ui.createRecoilGuard
+
 	local cfg = {
 		aim = {
 			enabled = false, key = "MouseButton2", fov = 140, smooth = 8, distance = 500,
@@ -3932,46 +4091,113 @@ local function startBlockStrike(container)
 	selectTab("aim")
 	return controller
 end
+]====],
+}
 
-local selectedMode = "Defusal"
-local activeMode = nil
-local controllers = {}
-local isOpen = false
-
-local function setOpen(state)
-	isOpen = state
-	if state then
-		main.Visible = true
-		mainScale.Scale = hubScale * 0.94
-		TweenService:Create(mainScale, TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = hubScale }):Play()
-	else
-		TweenService:Create(mainScale, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Scale = hubScale * 0.94 }):Play()
-		task.delay(0.12, function()
-			if not isOpen then
-				main.Visible = false
-				mainScale.Scale = hubScale
+local function readGameSource(name)
+	if type(getgenv) == "function" then
+		local env = getgenv()
+		local sources = env and env.LITHIUMUS_SOURCES
+		if type(sources) == "table" and type(sources[name]) == "string" and #sources[name] > 100 then
+			return stripBom(sources[name]), "getgenv"
+		end
+	end
+	local embedded = EMBEDDED_SOURCES[name]
+	if type(embedded) == "string" and #embedded > 100 then
+		return embedded, "embedded"
+	end
+	local files = GAME_FILES[name]
+	if files and type(readfile) == "function" then
+		for _, path in ipairs(files) do
+			local data = readGameFile(path)
+			if data then
+				return data, path
 			end
+		end
+	end
+	local url = GAME_URLS[name]
+	if type(url) == "string" and url ~= "" and type(game.HttpGet) == "function" then
+		local ok, data = pcall(function()
+			return game:HttpGet(url, true)
 		end)
+		if ok and type(data) == "string" and #data > 100 then
+			data = stripBom(data)
+			if type(writefile) == "function" and files and files[1] then
+				pcall(writefile, files[1], data)
+			end
+			return data, url
+		end
+	end
+	return nil, nil
+end
+
+local function makeGameCtx()
+	return {
+		container = content,
+		screenGui = screenGui,
+		isMobile = isMobile,
+		colors = COLORS,
+		colorOptions = COLOR_OPTIONS,
+		weaponSkins = WEAPON_SKINS,
+		characterSkins = CHARACTER_SKINS,
+		ui = {
+			addCorner = addCorner,
+			addStroke = addStroke,
+			addGradient = addGradient,
+			createToggle = createToggle,
+			createSlider = createSlider,
+			createCycle = createCycle,
+			createKeybind = createKeybind,
+			createButton = createButton,
+			createTextBox = createTextBox,
+			createRecoilGuard = createRecoilGuard,
+		},
+	}
+end
+
+local function showLaunchError(text)
+	launchErrorLabel.Text = text
+	launchErrorLabel.Visible = true
+	if type(warn) == "function" then
+		warn("[lithiumus] " .. tostring(text))
 	end
 end
 
-local function showIntro()
-	emptyLabel.Visible = false
-	introFrame.Visible = true
+local function clearLaunchError()
+	launchErrorLabel.Visible = false
+	launchErrorLabel.Text = ""
 end
 
-local function hideIntro()
-	emptyLabel.Visible = false
-	introFrame.Visible = false
+local function launchGame(name)
+	if type(loadstring) ~= "function" then
+		return nil, "executor не поддерживает loadstring"
+	end
+	local source = readGameSource(name)
+	if not source then
+		local files = GAME_FILES[name]
+		local hint = files and files[1] or ("lithiumus-" .. string.lower(tostring(name)) .. ".lua")
+		return nil, "Скрипт для " .. tostring(name) .. " не найден. Положите " .. hint .. " в workspace исполнителя или задайте URL в LITHIUMUS_GAME_URLS."
+	end
+	local chunk, compileErr = loadstring(source, "=lithiumus-" .. string.lower(tostring(name)))
+	if not chunk then
+		return nil, "Ошибка компиляции " .. tostring(name) .. ": " .. tostring(compileErr)
+	end
+	local okChunk, startFn = pcall(chunk)
+	if not okChunk then
+		return nil, "Ошибка скрипта " .. tostring(name) .. ": " .. tostring(startFn)
+	end
+	if type(startFn) ~= "function" then
+		return nil, "Скрипт " .. tostring(name) .. " не вернул функцию запуска"
+	end
+	local okStart, controller = pcall(startFn, makeGameCtx())
+	if not okStart then
+		return nil, "Ошибка модуля " .. tostring(name) .. ": " .. tostring(controller)
+	end
+	if type(controller) ~= "table" or type(controller.stop) ~= "function" then
+		return nil, "Скрипт " .. tostring(name) .. " не вернул контроллер"
+	end
+	return controller
 end
-
-toggleButton.MouseButton1Click:Connect(function()
-	setOpen(not isOpen)
-end)
-
-closeButton.MouseButton1Click:Connect(function()
-	setOpen(false)
-end)
 
 local modeIntro = {
 	Defusal = {
@@ -4012,6 +4238,7 @@ local function selectMode(name)
 	selectedMode = name
 	paintModeTabs()
 	launchButton.Visible = true
+	clearLaunchError()
 	local c = controllers[name]
 	if c and c.active then
 		launchButton.Text = "Остановить"
@@ -4055,14 +4282,19 @@ launchButton.MouseButton1Click:Connect(function()
 		controllers[activeMode] = nil
 		activeMode = nil
 	end
-	if name == "Defusal" then
-		c = startDefusal(content)
-	else
-		c = startBlockStrike(content)
+	local launched, launchErr = launchGame(name)
+	if not launched then
+		launchButton.Text = "Запустить"
+		updateIntroForMode(name)
+		showIntro()
+		showLaunchError(launchErr)
+		return
 	end
+	c = launched
 	controllers[name] = c
 	activeMode = name
 	launchButton.Text = "Остановить"
+	clearLaunchError()
 	hideIntro()
 end)
 
